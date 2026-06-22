@@ -1,20 +1,47 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# Anotações e Lembretes Pessoais
 
-# Run and deploy your AI Studio app
+Aplicativo React + Vite com servidor Express para recursos de IA (integração com Gemini).
 
-This contains everything you need to run your app locally.
+Repositório: https://github.com/jcsjulio/notas1
 
-View your app in AI Studio: https://ai.studio/apps/be0b45f1-bcca-4fb8-b56a-26ab49c07be1
+## Recursos
+- Interface para criar e gerenciar notas e lembretes
+- Integração com APIs de IA (TTS, análise de imagem, busca)
 
-## Run Locally
+## Executar localmente
 
-**Prerequisites:**  Node.js
+Pré-requisitos: `Node.js` (>= 18 recomendado)
 
+1. Instalar dependências:
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+   npm install
+
+2. Copiar variáveis de ambiente e ajustar (se necessário):
+
+   cp .env.example .env.local
+
+   - Defina `GEMINI_API_KEY` em `.env.local` se for usar as rotas que chamam a API Gemini.
+
+3. Rodar em modo desenvolvimento:
+
+   npm run dev
+
+   O servidor fica disponível em http://localhost:3000
+
+4. Build de produção e iniciar:
+
+   npm run build
+   npm start
+
+## Publicação no GitHub
+
+O repositório já foi enviado para: https://github.com/jcsjulio/notas1
+
+Se quiser publicar uma versão estática (GitHub Pages), primeiro gere os assets estáticos com `vite build` e adapte o `server.ts`/config para servir apenas os arquivos estáticos.
+
+## Contato
+
+Autor: jcsjulio — wjcsjulio@gmail.com
+
+--
+Arquivo atualizado automaticamente via assistente.

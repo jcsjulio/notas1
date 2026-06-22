@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Sparkles,
@@ -23,6 +23,17 @@ import StatsPanel from './components/StatsPanel';
 import AiSearchPanel from './components/AiSearchPanel';
 import ItemForm from './components/ItemForm';
 import ItemCard from './components/ItemCard';
+import { db } from './firebase';
+import {
+  collection,
+  doc,
+  onSnapshot,
+  query,
+  orderBy,
+  setDoc,
+  deleteDoc,
+  updateDoc,
+} from 'firebase/firestore';
 
 const DEFAULT_ITEMS: CardItem[] = [
   {
@@ -53,14 +64,11 @@ const DEFAULT_ITEMS: CardItem[] = [
 
 export default function App() {
   // Persistence states
-  const [items, setItems] = useState<CardItem[]>(() => {
-    const saved = localStorage.getItem('pessoal_cards_v1');
-    return saved ? JSON.parse(saved) : DEFAULT_ITEMS;
-  });
+  const [items, setItems] = useState<CardItem[]>([]);
 
-  const [isPasswordSet, setIsPasswordSet] = useState(() => {
-    return !!localStorage.getItem('pessoal_admin_password');
-  });
+  const [isPasswordSet, setIsPasswordSet] = useState(false);
+  const [adminPasswordHash, setAdminPasswordHash] = useState<string | null>(null);
+  const [passwordLoading, setPasswordLoading] = useState(true);
 
   // Admin access unlocked state (default locked on load for privacy)
   const [isUnlocked, setIsUnlocked] = useState(false);
@@ -73,42 +81,108 @@ export default function App() {
   // Modal forms
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<CardItem | null>(null);
+  const hasFirestoreSeeded = useRef(false);
 
   // Dark/Light Theme selection
-  const [darkMode, setDarkMode] = useState(() => {
-    const saved = localStorage.getItem('theme');
-    return saved === 'dark' || (!saved && window.matchMedia('(prefers-color-scheme: dark)').matches);
-  });
-
-  // Effect to serialize cards list
-  useEffect(() => {
-    localStorage.setItem('pessoal_cards_v1', JSON.stringify(items));
-  }, [items]);
+  const [darkMode, setDarkMode] = useState(() =>
+    window.matchMedia('(prefers-color-scheme: dark)').matches
+  );
 
   // Effect to apply document dark styles
   useEffect(() => {
     if (darkMode) {
       document.documentElement.classList.add('dark');
-      localStorage.setItem('theme', 'dark');
     } else {
       document.documentElement.classList.remove('dark');
-      localStorage.setItem('theme', 'light');
     }
   }, [darkMode]);
 
+  useEffect(() => {
+    const notesRef = collection(db, 'notes');
+    const notesQuery = query(notesRef, orderBy('createdAt', 'desc'));
+
+    const unsubscribe = onSnapshot(
+      notesQuery,
+      async (snapshot) => {
+        if (snapshot.empty && !hasFirestoreSeeded.current) {
+          hasFirestoreSeeded.current = true;
+          const fallbackItems: CardItem[] = DEFAULT_ITEMS;
+
+          if (fallbackItems.length > 0) {
+            await Promise.all(
+              fallbackItems.map((item) => setDoc(doc(notesRef, item.id), item))
+            );
+          }
+          return;
+        }
+
+        const firestoreItems = snapshot.docs.map((docSnap) => ({
+          id: docSnap.id,
+          ...(docSnap.data() as Omit<CardItem, 'id'>),
+        })) as CardItem[];
+
+        setItems(firestoreItems);
+      },
+      (error) => {
+        console.error('[FIRESTORE ERROR]', error);
+      }
+    );
+
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
+    const passwordRef = doc(db, 'config', 'adminPassword');
+    const unsubscribe = onSnapshot(
+      passwordRef,
+      (snapshot) => {
+        if (snapshot.exists()) {
+          const data = snapshot.data() as { hash?: string };
+          setIsPasswordSet(Boolean(data.hash));
+          setAdminPasswordHash(data.hash ?? null);
+        } else {
+          setIsPasswordSet(false);
+          setAdminPasswordHash(null);
+        }
+        setPasswordLoading(false);
+      },
+      (error) => {
+        console.error('[FIRESTORE PASSWORD ERROR]', error);
+        setPasswordLoading(false);
+      }
+    );
+
+    return unsubscribe;
+  }, []);
+
   // Auth unlock controllers
-  const handleUnlock = (password: string): boolean => {
-    const savedPassword = localStorage.getItem('pessoal_admin_password');
-    if (savedPassword === password) {
+  const hashPassword = async (password: string) => {
+    const encoder = new TextEncoder();
+    const data = encoder.encode(password);
+    const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+    return Array.from(new Uint8Array(hashBuffer))
+      .map((byte) => byte.toString(16).padStart(2, '0'))
+      .join('');
+  };
+
+  const handleUnlock = async (password: string): Promise<boolean> => {
+    if (!adminPasswordHash) {
+      return false;
+    }
+    const attemptedHash = await hashPassword(password);
+    if (attemptedHash === adminPasswordHash) {
       setIsUnlocked(true);
       return true;
     }
     return false;
   };
 
-  const handleSetPassword = (password: string) => {
-    localStorage.setItem('pessoal_admin_password', password);
+  const handleSetPassword = async (password: string) => {
+    const passwordRef = doc(db, 'config', 'adminPassword');
+    const hashed = await hashPassword(password);
+    await setDoc(passwordRef, { hash: hashed });
     setIsPasswordSet(true);
+    setAdminPasswordHash(hashed);
     setIsUnlocked(true);
   };
 
@@ -117,27 +191,30 @@ export default function App() {
   };
 
   // Card items operations
-  const handleSaveItem = (data: Partial<CardItem>) => {
+  const handleSaveItem = async (data: Partial<CardItem>) => {
     if (!isUnlocked) return;
 
+    const notesRef = collection(db, 'notes');
+
     if (data.id) {
-      // Edit item
+      const updatedItem: CardItem = {
+        id: data.id,
+        title: data.title!,
+        content: data.content!,
+        type: data.type!,
+        date: data.date,
+        imageUrl: data.imageUrl,
+        createdAt: data.createdAt || new Date().toISOString().split('T')[0],
+        completed: data.type === 'lembrete' ? data.completed ?? false : undefined,
+        aiGenerated: data.aiGenerated,
+        aiSummary: data.aiSummary,
+      };
+
       setItems((prev) =>
-        prev.map((item) =>
-          item.id === data.id
-            ? {
-                ...item,
-                title: data.title!,
-                content: data.content!,
-                type: data.type!,
-                date: data.date,
-                imageUrl: data.imageUrl,
-              }
-            : item
-        )
+        prev.map((item) => (item.id === data.id ? updatedItem : item))
       );
+      await setDoc(doc(notesRef, data.id), updatedItem);
     } else {
-      // Add new item
       const newItem: CardItem = {
         id: `card-${Date.now()}`,
         title: data.title!,
@@ -149,23 +226,38 @@ export default function App() {
         completed: data.type === 'lembrete' ? false : undefined,
       };
       setItems((prev) => [newItem, ...prev]);
+      await setDoc(doc(notesRef, newItem.id), newItem);
     }
     setEditingItem(null);
   };
 
-  const handleDeleteItem = (id: string) => {
+  const handleDeleteItem = async (id: string) => {
     if (!isUnlocked) return;
     setItems((prev) => prev.filter((item) => item.id !== id));
+    try {
+      await deleteDoc(doc(db, 'notes', id));
+    } catch (error) {
+      console.error('[FIRESTORE DELETE ERROR]', error);
+    }
   };
 
-  const handleToggleComplete = (id: string) => {
+  const handleToggleComplete = async (id: string) => {
     if (!isUnlocked) return;
     setItems((prev) =>
       prev.map((item) => (item.id === id ? { ...item, completed: !item.completed } : item))
     );
+
+    const itemRef = doc(db, 'notes', id);
+    try {
+      await updateDoc(itemRef, {
+        completed: !items.find((item) => item.id === id)?.completed,
+      });
+    } catch (error) {
+      console.error('[FIRESTORE UPDATE ERROR]', error);
+    }
   };
 
-  const handleAddAiCard = (title: string, content: string, summary: string) => {
+  const handleAddAiCard = async (title: string, content: string, summary: string) => {
     if (!isUnlocked) return;
     const aiNote: CardItem = {
       id: `ai-${Date.now()}`,
@@ -177,6 +269,11 @@ export default function App() {
       createdAt: new Date().toISOString().split('T')[0],
     };
     setItems((prev) => [aiNote, ...prev]);
+    try {
+      await setDoc(doc(db, 'notes', aiNote.id), aiNote);
+    } catch (error) {
+      console.error('[FIRESTORE ADD ERROR]', error);
+    }
   };
 
   const handleOpenEdit = (item: CardItem) => {
@@ -252,34 +349,6 @@ export default function App() {
 
       {/* Main dashboard content */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8" id="dashboard-layout">
-        
-        {/* Visitor Warning if locked */}
-        {!isUnlocked && (
-          <motion.div
-            initial={{ opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="mb-6 p-4 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-neutral-700 dark:text-amber-400 text-xs sm:text-sm flex flex-col sm:flex-row items-center gap-3 justify-between"
-            id="read-only-banner"
-          >
-            <div className="flex items-center gap-2.5">
-              <Lock className="w-4.5 h-4.5 text-amber-500 flex-shrink-0 animate-pulse" />
-              <p>
-                <strong>Modo de Leitura Ativado:</strong> Você pode navegar e buscar cards à vontade. 
-                Para habilitar a inserção, edição ou exclusão de notas, destrave o cadeado superior usando sua senha.
-              </p>
-            </div>
-            <button
-              onClick={() => {
-                const btn = document.getElementById('toggle-lock-btn');
-                if (btn) btn.click();
-              }}
-              className="px-3 py-1.5 text-xs font-semibold bg-amber-500 hover:bg-amber-600 text-neutral-900 rounded-lg transition shrink-0"
-            >
-              Destravar Cadastro
-            </button>
-          </motion.div>
-        )}
-
         {/* Stats box metric visualizers */}
         <StatsPanel items={items} />
 

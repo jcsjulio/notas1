@@ -5,9 +5,9 @@ import { Lock, Unlock, Eye, EyeOff, ShieldAlert, KeyRound, Check, X, ShieldCheck
 interface PasswordLockProps {
   isUnlocked: boolean;
   isPasswordSet: boolean;
-  onUnlock: (password: string) => boolean;
+  onUnlock: (password: string) => Promise<boolean>;
   onLock: () => void;
-  onSetPassword: (password: string) => void;
+  onSetPassword: (password: string) => Promise<void>;
 }
 
 export default function PasswordLock({
@@ -23,8 +23,9 @@ export default function PasswordLock({
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
 
@@ -37,25 +38,40 @@ export default function PasswordLock({
         setError('As senhas não coincidem.');
         return;
       }
-      onSetPassword(passwordInput);
-      setSuccess(true);
-      setTimeout(() => {
-        setSuccess(false);
-        setPasswordInput('');
-        setConfirmPasswordInput('');
-        setShowModal(false);
-      }, 1500);
-    } else {
-      const successUnlock = onUnlock(passwordInput);
-      if (successUnlock) {
+
+      setIsSubmitting(true);
+      try {
+        await onSetPassword(passwordInput);
         setSuccess(true);
         setTimeout(() => {
           setSuccess(false);
           setPasswordInput('');
+          setConfirmPasswordInput('');
           setShowModal(false);
-        }, 1200);
-      } else {
-        setError('Senha incorreta. Tente novamente.');
+        }, 1500);
+      } catch (err: any) {
+        setError(err?.message || 'Erro ao salvar a senha.');
+      } finally {
+        setIsSubmitting(false);
+      }
+    } else {
+      setIsSubmitting(true);
+      try {
+        const successUnlock = await onUnlock(passwordInput);
+        if (successUnlock) {
+          setSuccess(true);
+          setTimeout(() => {
+            setSuccess(false);
+            setPasswordInput('');
+            setShowModal(false);
+          }, 1200);
+        } else {
+          setError('Senha incorreta. Tente novamente.');
+        }
+      } catch (err: any) {
+        setError(err?.message || 'Erro ao verificar a senha.');
+      } finally {
+        setIsSubmitting(false);
       }
     }
   };
@@ -212,24 +228,20 @@ export default function PasswordLock({
                     <button
                       type="button"
                       onClick={handleClose}
-                      className="flex-1 py-2 text-sm font-medium border border-neutral-200 dark:border-neutral-800 text-neutral-700 dark:text-neutral-355 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800 transition"
+                      disabled={isSubmitting}
+                      className="flex-1 py-2 text-sm font-medium border border-neutral-200 dark:border-neutral-800 text-neutral-700 dark:text-neutral-355 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800 transition disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       Cancelar
                     </button>
                     <button
                       type="submit"
-                      className="flex-1 py-2 text-sm font-medium bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg transition shadow-xs"
+                      disabled={isSubmitting}
+                      className="flex-1 py-2 text-sm font-medium bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg transition shadow-xs disabled:opacity-50 disabled:cursor-not-allowed"
                     >
-                      {isPasswordSet ? 'Liberar' : 'Salvar Senha'}
+                      {isSubmitting ? 'Aguarde...' : isPasswordSet ? 'Liberar' : 'Salvar Senha'}
                     </button>
                   </div>
 
-                  {!isPasswordSet && (
-                    <p className="text-[11px] text-neutral-500 dark:text-neutral-400 leading-relaxed text-center">
-                      * Esta senha é salva apenas no seu navegador usando <strong>localStorage</strong>. 
-                      Sem ela, qualquer visitante só poderá ler seus cards.
-                    </p>
-                  )}
                 </form>
               )}
             </motion.div>

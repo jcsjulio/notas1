@@ -233,9 +233,7 @@ export default function ItemCard({
             <button
               onClick={() => {
                 if (isUnlocked) {
-                  if (confirm('Deseja realmente apagar este item?')) {
-                    onDelete(item.id);
-                  }
+                  onDelete(item.id);
                 } else {
                   alert('🔒 Desbloqueie a edição na barra superior para apagar este card.');
                 }
